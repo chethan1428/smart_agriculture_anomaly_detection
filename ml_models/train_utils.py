@@ -1,20 +1,46 @@
-import pandas as pd
+# ml_models/train_utils.py
+import os
+import joblib
+import numpy as np
 from sklearn.preprocessing import StandardScaler
-import matplotlib.pyplot as plt
+from tensorflow.keras.models import load_model
 
-FEATURES = ['SoilMoisture','Temperature','Humidity']
+os.makedirs("models", exist_ok=True)
 
-def load_and_preprocess(csv_path: str):
-    df = pd.read_csv(csv_path)
-    scaler = StandardScaler()
-    X_scaled = scaler.fit_transform(df[FEATURES])
-    return df, X_scaled, scaler
+SCALER_PATH = os.path.join("models", "scaler.joblib")
+IF_PATH = os.path.join("models", "if_model.joblib")
+LSTM_PATH = os.path.join("models", "lstm_model.h5")
+LSTM_THRESH_PATH = os.path.join("models", "lstm_threshold.txt")
 
-def plot_anomalies(df, col, anomaly_col):
-    plt.figure(figsize=(10,4))
-    plt.plot(df[col].values, label=col)
-    an_idx = df.index[df[anomaly_col]=="Anomaly"]
-    plt.scatter(an_idx, df.loc[an_idx, col], label="Anomaly")
-    plt.legend()
-    plt.title(f"{col} with Anomalies")
-    plt.show()
+def save_scaler(scaler):
+    joblib.dump(scaler, SCALER_PATH)
+
+def load_scaler():
+    if os.path.exists(SCALER_PATH):
+        return joblib.load(SCALER_PATH)
+    return None
+
+def save_if_model(model):
+    joblib.dump(model, IF_PATH)
+
+def load_if_model():
+    if os.path.exists(IF_PATH):
+        return joblib.load(IF_PATH)
+    return None
+
+def save_lstm_model(model, threshold):
+    model.save(LSTM_PATH)
+    with open(LSTM_THRESH_PATH, "w") as f:
+        f.write(str(threshold))
+
+def load_lstm_model():
+    if os.path.exists(LSTM_PATH) and os.path.exists(LSTM_THRESH_PATH):
+        model = load_model(LSTM_PATH)
+        with open(LSTM_THRESH_PATH) as f:
+            thresh = float(f.read().strip())
+        return model, thresh
+    return None, None
+
+def prepare_features(df, feature_cols):
+    X = df[feature_cols].values.astype(float)
+    return X

@@ -1,38 +1,41 @@
+# ml_models/lstm_autoencoder.py
+import os
 import numpy as np
-import pandas as pd
-from tensorflow.keras import Sequential
-from tensorflow.keras.layers import LSTM, RepeatVector, TimeDistributed, Dense
-from train_utils import load_and_preprocess
+from tensorflow.keras.models import Model, load_model
+from tensorflow.keras.layers import Input, LSTM, RepeatVector, TimeDistributed, Dense
+from tensorflow.keras.callbacks import EarlyStopping
+from .train_utils import save_lstm_model, load_lstm_model
 
-CSV = "../data/sensor_data.csv"
-TIMESTEPS = 10
-EPOCHS = 10
-BATCH = 32
+def build_lstm_autoencoder(timesteps, n_features, latent_dim=16):
+    inputs = Input(shape=(timesteps, n_features))
+    # encoder
+    x = LSTM(64, activation='relu', return_sequences=True)(inputs)
+    x = LSTM(32, activation='relu')(x)
+    encoded = Dense(latent_dim, activation='relu')(x)
+    # decoder
+    x = RepeatVector(timesteps)(encoded)
+    x = LSTM(32, activation='relu', return_sequences=True)(x)
+    x = LSTM(64, activation='relu', return_sequences=True)(x)
+    outputs = TimeDistributed(Dense(n_features))(x)
+    model = Model(inputs, outputs)
+    model.compile(optimizer='adam', loss='mse')
+    return model
 
-df, Xs, _ = load_and_preprocess(CSV)
+def train_lstm_autoencoder(X_train_seq, epochs=10, batch_size=32):
+    # X_train_seq shape: (n_samples, timesteps, n_features)
+    timesteps = X_train_seq.shape[1]
+    n_features = X_train_seq.shape[2]
+    model = build_lstm_autoencoder(timesteps, n_features)
+    es = EarlyStopping(monitor='loss', patience=3, restore_best_weights=True)
+    model.fit(X_train_seq, X_train_seq, epochs=epochs, batch_size=batch_size, callbacks=[es], verbose=1)
+    # compute reconstruction errors on training set to set threshold
+    recon = model.predict(X_train_seq)
+    mse = np.mean(np.mean(np.square(recon - X_train_seq), axis=2), axis=1)  # mse per sample
+    thresh = float(np.mean(mse) + 3 * np.std(mse))
+    save_lstm_model(model, thresh)
+    return model, thresh
 
-# build sequences
-X_seq = np.array([Xs[i:i+TIMESTEPS] for i in range(len(Xs)-TIMESTEPS)])
-print("LSTM Input Shape:", X_seq.shape)
-
-# LSTM Autoencoder
-model = Sequential([
-    LSTM(64, activation='relu', input_shape=(TIMESTEPS, X_seq.shape[2])),
-    RepeatVector(TIMESTEPS),
-    LSTM(64, activation='relu', return_sequences=True),
-    TimeDistributed(Dense(X_seq.shape[2]))
-])
-model.compile(optimizer='adam', loss='mse')
-model.fit(X_seq, X_seq, epochs=EPOCHS, batch_size=BATCH, validation_split=0.1, verbose=1)
-
-# Reconstruction error & threshold
-recon = model.predict(X_seq)
-mse = np.mean(np.power(X_seq - recon, 2), axis=(1,2))
-thr = np.percentile(mse, 95)
-print("Threshold:", thr)
-
-anomalies = (mse > thr).astype(int)
-df_out = df.iloc[TIMESTEPS:].copy()
-df_out['anomaly_lstm'] = ["Anomaly" if a == 1 else "Normal" for a in anomalies]
-df_out.to_csv("../data/lstm_results.csv", index=False)
-print("Saved:", "../data/lstm_results.csv")
+def lstm_reconstruction_error(model, X_seq):
+    recon = model.predict(X_seq)
+    mse = np.mean(np.mean(np.square(recon - X_seq), axis=2), axis=1)
+    return mse

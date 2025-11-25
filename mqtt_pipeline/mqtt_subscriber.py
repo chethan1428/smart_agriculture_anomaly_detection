@@ -1,43 +1,42 @@
+# mqtt_pipeline/mqtt_subscriber.py
+import os, json, csv
 import paho.mqtt.client as mqtt
-import json, csv, time, os
-from pathlib import Path
+from datetime import datetime
 
-BROKER = "localhost"         # change to your PC IP if needed
-TOPIC  = "smartfarm/data"
+DATA_FILE = os.path.join("data", "sensor_data.csv")
+TOPIC = "smartfarm/data"
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-OUTCSV = DATA_DIR / "sensor_data.csv"
+os.makedirs("data", exist_ok=True)
+if not os.path.exists(DATA_FILE):
+    with open(DATA_FILE, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Timestamp","Temperature","Humidity","SoilMoisture","LDR","PumpStatus","SensorFault"])
 
-FIELDS = ["Timestamp","SoilMoisture","Temperature","Humidity","PumpStatus"]
-
-def ensure_header():
-    write_header = not OUTCSV.exists() or OUTCSV.stat().st_size == 0
-    if write_header:
-        with open(OUTCSV, "w", newline="") as f:
-            csv.DictWriter(f, fieldnames=FIELDS).writeheader()
+def on_connect(client, userdata, flags, rc):
+    print("Subscriber connected, rc:", rc)
+    client.subscribe(TOPIC)
 
 def on_message(client, userdata, msg):
     try:
         payload = json.loads(msg.payload.decode())
-        row = {
-            "Timestamp":    time.strftime("%Y-%m-%d %H:%M:%S"),
-            "SoilMoisture": payload.get("SoilMoisture"),
-            "Temperature":  payload.get("Temperature"),
-            "Humidity":     payload.get("Humidity"),
-            "PumpStatus":   payload.get("PumpStatus", 0),
-        }
-        with open(OUTCSV, "a", newline="") as f:
-            csv.DictWriter(f, fieldnames=FIELDS).writerow(row)
-        print("Saved:", row)
-    except Exception as e:
-        print("Bad message:", e)
+    except:
+        return
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    row = [ts,
+           payload.get("Temperature"),
+           payload.get("Humidity"),
+           payload.get("SoilMoisture"),
+           payload.get("LDR"),
+           payload.get("PumpStatus"),
+           payload.get("SensorFault")]
+    with open(DATA_FILE, "a", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(row)
+    print("Logged raw:", row)
 
 if __name__ == "__main__":
-    ensure_header()
-    c = mqtt.Client()
-    c.on_message = on_message
-    c.connect(BROKER, 1883, 60)
-    c.subscribe(TOPIC)
-    print("Subscribed:", TOPIC, "| logging to:", OUTCSV)
-    c.loop_forever()
+    client = mqtt.Client()
+    client.on_connect = on_connect
+    client.on_message = on_message
+    client.connect("localhost", 1883, 60)
+    client.loop_forever()
